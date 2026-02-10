@@ -1,5 +1,6 @@
 ### IMPORT DEPENDENCIES ###
 import sys, os, io, re, csv, warnings, traceback, argparse
+from collections import defaultdict
 
 ### CLASS DEFINITIONS ###
 
@@ -281,6 +282,7 @@ class GFF:
         self.renamed_parents = {} # a dictionary for parents with modified IDs to match with their old IDs
         self.indexed_features = {} # a dictionary for heirarchies (families) by index
         self.coords = {} # a dictionary for all features families by their co-ordinates
+        self.indices = defaultdict(set)
 
         # read through the file and parse information line by line
         with open(self.file,'r') as infile:
@@ -322,6 +324,12 @@ class GFF:
                             # CODE TO RENAME DUPLICATE FEATURES WOULD GO HERE
                             continue
                     self.features[current_feature.ID] = current_feature
+                    # add index data for feature to indices dictionary
+                    partial_id = current_feature.contig_number * 1000000000000 # contig portion of identifier
+                    self.new_index = current_feature.start + partial_id
+                    for i in range(current_feature.start-1, current_feature.stop):
+                        full_id = partial_id + i
+                        self.indices[full_id].add(feature.ID)
                     if 'Parent' in current_feature.records:
                         self.children[current_feature.ID] = current_feature.Parent
                     else: # if there is no parent, we define this feature as a progenitor
@@ -443,6 +451,13 @@ class GFF:
         
     def __repr__(self):
         return str(self.name) + '.gff'
+
+    def index(self):
+        for feature_ID,feature in self.features.items():
+            partial_id = feature.contig_number * 1000000000000 # contig portion of identifier
+            for i in range(feature.start-1, feature.stop):
+                full_id = partial_id + i
+                self.indices[full_id].add(feature.ID)
 
     def info(self,as_input=False):
         for piece_of_information in self.file_info:
@@ -1035,6 +1050,7 @@ if __name__ == "__main__":
             warnings.warn("Could not add genome metadata.")
     if feature_analysis_data:
         gff_input.add_feature_data(feature_analysis_data[0],analysis_type=feature_analysis_data[1],only_extract_columns=feature_analysis_data[2],pad_missing=True)
+        gff_input.index()
 
     # generate output file name
     if not out_file and not search_feature_info:
@@ -1146,6 +1162,8 @@ if __name__ == "__main__":
                     continue
                 write_feature(feature,out_format,output_file=outfile,fasta_split=split_every)
     else:
-        print("No parameters detected - printing file statistics:")
-        print(gff_input.feature_type_dict)
-        print(gff_input.all_recorded_stats)
+        # TROUBLESHOOTING
+        print(gff_input.contigs)
+        # print("No parameters detected - printing file statistics:")
+        # print(gff_input.feature_type_dict)
+        # print(gff_input.all_recorded_stats)
