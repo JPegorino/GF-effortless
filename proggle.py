@@ -80,6 +80,10 @@ class GFF_feature:
             except:
                 raise ValueError(f'Could not determine or generate {ID_stat} stat or alternative for {self.seq_type} feature at loci {self.coords}.')
         self.idx = 0
+        if self.strand == '-': 
+            self.index = -1 * (self.contig_number * 1000000000000 + self.stop)
+        else:
+            self.index = self.contig_number * 1000000000000 + self.start
         self.Parent = self.feature_info.get('Parent') if 'Parent' in self.feature_info else self.ID
         self.family = self.Parent
     
@@ -329,7 +333,7 @@ class GFF:
                     self.new_index = current_feature.start + partial_id
                     for i in range(current_feature.start-1, current_feature.stop):
                         full_id = partial_id + i
-                        self.indices[full_id].add(feature.ID)
+                        self.indices[full_id].add(current_feature.ID)
                     if 'Parent' in current_feature.records:
                         self.children[current_feature.ID] = current_feature.Parent
                     else: # if there is no parent, we define this feature as a progenitor
