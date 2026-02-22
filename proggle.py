@@ -69,7 +69,7 @@ class GFF_feature:
             self.ID = self.feature_info[ID_stat]
         else:
             if verbose:
-                warnings.warn(f'No {ID_stat} stat or alternative for {self.seq_type} feature at loci {self.coords}. Adding ID...')
+                warnings.warn(f'No {ID_stat} stat for {self.seq_type} feature at loci {self.coords}. Adding ID...')
             try:
                 self.ID = '_'.join([str(self.contig.name),self.seq_type,str(input_index).zfill(5)])
                 ID_added = {'ID': self.ID}
@@ -79,7 +79,6 @@ class GFF_feature:
                 self.raw_entry = self.raw_entry.replace(first_stat,f'ID={self.ID};{first_stat}')
             except:
                 raise ValueError(f'Could not determine or generate {ID_stat} stat or alternative for {self.seq_type} feature at loci {self.coords}.')
-        self.idx = 0
         if self.strand == '-': 
             self.index = -1 * (self.contig_number * 1000000000000 + self.stop)
         else:
@@ -194,42 +193,47 @@ class GFF_feature:
 
 ### GFF feature heirarchy class
 class GFF_feature_heirarchy:
-    def __init__(self, feature_family, GFF_file):
+    def __init__(self, feature_family, GFF_file, relationship):
         self.gff = GFF_file
         self.feature_family = [self.gff.features.get(feature) for feature in feature_family]
         self.progenitor = self.feature_family[0]
         self.count = len(self.feature_family)
         self.start = 0
         self.stop = 0
+        self.index = self.progenitor.index
         self.related_feature_info = {}
         self.attributes = {}
         self.feature_tally = {}
         self.unique_features = {}
         # create featute type tally - whilst iterating, add start and end values to lists at the same time
         feature_coordinates = []
-        for feature in self.feature_family:
-            feature_coordinates.append(feature.start)
-            feature_coordinates.append(feature.stop)
-            if feature.seq_type in self.feature_tally:
-                self.feature_tally[feature.seq_type] += 1
-            else:
-                self.feature_tally[feature.seq_type] = 1
-        # split between duplicated and unique feature types per feature_family
-        duplicated_features = []
-        for feature in self.feature_family:
-            if self.feature_tally.get(feature.seq_type) < 2:
-                self.unique_features[feature.seq_type] = feature
-            else:
-                duplicated_features.append((feature.ID,feature.seq_type))
-        # for the duplicated feature types, add a number to the dictionary lookup
-        duplicated_feature_types = [ft for ft in self.feature_tally if self.feature_tally[ft] > 1]
-        for ft in duplicated_feature_types:
-            duplicated_feature_count = 0
-            for ID,feature_type in duplicated_features:
-                if feature_type == ft:
-                    duplicated_feature_count += 1
-                    seq_type_numbered = feature_type + '_{}'.format(str(duplicated_feature_count))
-                    self.unique_features[seq_type_numbered] = feature
+        if realtionship:
+            self.feature_tally = relationship
+            self.unique_features = dict(zip(list(relationship.keys),self.feature_family))
+        else:
+            for feature in self.feature_family:
+                feature_coordinates.append(feature.start)
+                feature_coordinates.append(feature.stop)
+                if feature.seq_type in self.feature_tally:
+                    self.feature_tally[feature.seq_type] += 1
+                else:
+                    self.feature_tally[feature.seq_type] = 1
+            # split between duplicated and unique feature types per feature_family
+            duplicated_features = []
+            for feature in self.feature_family:
+                if self.feature_tally.get(feature.seq_type) < 2:
+                    self.unique_features[feature.seq_type] = feature
+                else:
+                    duplicated_features.append((feature.ID,feature.seq_type))
+            # for the duplicated feature types, add a number to the dictionary lookup
+            duplicated_feature_types = [ft for ft in self.feature_tally if self.feature_tally[ft] > 1]
+            for ft in duplicated_feature_types:
+                duplicated_feature_count = 0
+                for ID,feature_type in duplicated_features:
+                    if feature_type == ft:
+                        duplicated_feature_count += 1
+                        seq_type_numbered = feature_type + '_{}'.format(str(duplicated_feature_count))
+                        self.unique_features[seq_type_numbered] = feature
         # next, iterate through and extract the different feature stats/attributes
         for feature_ID,feature in self.unique_features.items():
             for stat,attribute in feature.feature_info.items():
@@ -268,7 +272,7 @@ class GFF_feature_heirarchy:
 
 ### Main GFF file object class
 class GFF:
-    def __init__(self, file, ID_stat='ID', update_feature_stats=False, alt_fasta_file=None, verbose=False):
+    def __init__(self, file, ID_stat='ID', update_feature_stats=False, alt_fasta_file=None, determine_feature_families=True, verbose=False):
         self.file = file
         self.name = os.path.basename(os.path.splitext(self.file)[0])
         self.metadata = {'Genome': self.name}
@@ -301,8 +305,6 @@ class GFF:
                         self.contigs[str(current_contig)] = current_contig
                         if current_contig.name != str(current_contig.number):
                             self.contigs[current_contig.number] = current_contig
-                        # self.coords[current_contig.number] = {i:"None" for i in range(1,current_contig.length)}
-                        # self.coords.get(current_contig.number)[0] = self.coords.get(current_contig.number)[current_contig.length+1] = "contig_break"
                     else:
                         self.file_info.append(line)
                 elif line.startswith('#'):
@@ -392,69 +394,34 @@ class GFF:
 
         # re-iterate through the data to add information that requires the entire parsed file.
         # firstly, add offspring to families dictionary (currently just includes progenitors).
-        ### CURRENTLY, THIS CODE IS NOT SET UP TO HANDLE PIRATE MODIFIED GFFS WITH INDIRECT PARENTS/CHAINS ###
         for child_ID,parent_ID in self.children.items():
             if self.families.get(parent_ID):
                 self.families.get(parent_ID).append(child_ID)
-            # handle children whose parents have a modified ID stat (PIRATE) using a renaming dictionary.
-            elif self.renamed_parents.get(parent_ID):
-                guess_parent_ID = self.renamed_parents.get(parent_ID)
-                self.families.get(guess_parent_ID).append(child_ID)
             elif parent_ID in self.children: # if the parent is not the root parent
-                progenitor_ID = self.features.get(parent_ID).progenitor()
+                progenitor_ID = self.features.get(parent_ID).progenitor(self.features)
                 self.families.get(progenitor_ID).append(child_ID)
+            # handle children whose parents have a modified ID stat (PIRATE) using a renaming dictionary.
+            # elif self.renamed_parents.get(parent_ID):
+            #     guess_parent_ID = self.renamed_parents.get(parent_ID)
+            #     self.families.get(guess_parent_ID).append(child_ID)
             else:
+                # code ton try other means
                 raise KeyError(f'Could not trace feature heirarchy of {child_ID}. Parent ID {parent_ID} may be invalid.\nNo alternative "Prev_ID" or equivalent stat for conversion.')
-        # use the completed dictionary to create and add heirarchy objects to the GFF/feature objects and use these to add feature indices
-        last_contig,current_index=(0,1000000-1) # to keep track of index order (helps check order of features in file)
-        for progenitor,family_list in self.families.items():
-            family_heirarchy = GFF_feature_heirarchy(family_list,self)
-            self.families[progenitor] = family_heirarchy
-            # determine feature indices for progenitors (features in the same family should have matching indices)
-            if not {'CDS', 'gene'} & family_heirarchy.feature_tally.keys():
-                # warnings.warn(f'{family_heirarchy} feature families lacking CDS/gene can break contig order, skipping from indexing:\n{family_heirarchy.feature_tally}')
-                            # add heirarchy objects and indices to all features
-                for relative in family_heirarchy.feature_family:
-                    relative.family = family_heirarchy
-                continue # to avoid bugs, only index fearture familes with 1+ 'gene' or 'CDS' type features
-            current_contig_number = family_heirarchy.progenitor.contig.number
-            if current_contig_number != last_contig: # start of new contig
-                last_contig,last_feature,current_index = (current_contig_number,0,1000000*current_contig_number)
-            if family_heirarchy.stop > last_feature:
-                current_index +=1
-                last_feature = family_heirarchy.stop
-                self.indexed_features[current_index] = family_heirarchy
-            elif family_heirarchy.stop < last_feature:
-                warnings.warn('CDS/gene feature order in file does not match ordering on contig. Indices will be invalid.')
-            # add heirarchy objects and indices to all features
-            for relative in family_heirarchy.feature_family:
-                relative.add_family()
-                relative.idx = current_index
-
-        # and optionally, iterate back through all the features to add any holistic stats:
+    
+        # optionally, iterate back through all the features to add any holistic stats:
         if update_feature_stats:
-            for feature_ID,feature in self.features.items():
-                # If the feature 'Parent' stat had been renamed (i.e. by PIRATE), update/restore this first
-                if feature.Parent in self.renamed_parents:
-                    feature.Parent = self.renamed_parents.get(feature.Parent)
-                # Then, create a dictionary of non-existing features to add
-                more_info_to_add = {'index': feature.idx,
-                                    'family': feature.family.progenitor.ID}
-                # Include the ID stat for any entries that were missing one
-                if feature_ID == feature.coords:
-                    more_info_to_add[ID_stat] = feature.coords
-                # If contig fasta sequences were provided, add sequence stats
-                if len(feature.contig.sequence) > 0:
-                    feature_sequence = ''.join(feature.sequence())
-                    more_info_to_add['sequence_length'] = len(feature_sequence)
-                    more_info_to_add['contig_sequence_length'] = feature.contig.length
-                    more_info_to_add['contig_boundary_distance'] = min(min(feature.start,feature.stop),feature.contig.length-max(feature.start,feature.stop))
-                    more_info_to_add['GC'] = 100*len(feature_sequence.replace('T','').replace('A',''))/len(feature_sequence)
-                # Finally, update the feature stats from the dictionary
-                self.features[feature_ID].update(more_info_to_add)
-        
+            self.update_feature_stats()
+       
+        # optionally, determine feature family heirarchies and to add feature Parent indices
+        if determine_feature_families == True:
+            self.determine_feature_families()
+       
     def __repr__(self):
         return str(self.name) + '.gff'
+
+    def info(self,as_input=False):
+        for piece_of_information in self.file_info:
+            return piece_of_information if as_input else piece_of_information.lstrip('#')
 
     def index(self):
         for feature_ID,feature in self.features.items():
@@ -463,9 +430,18 @@ class GFF:
                 full_id = partial_id + i
                 self.indices[full_id].add(feature.ID)
 
-    def info(self,as_input=False):
-        for piece_of_information in self.file_info:
-            return piece_of_information if as_input else piece_of_information.lstrip('#')
+    def determine_feature_families(self):
+        self.index()
+        for progenitor,family_list in self.families.items():
+            family_heirarchy = GFF_feature_heirarchy(family_list) # method
+            self.families[progenitor] = family_heirarchy
+            # determine feature indices for progenitors (features in the same family should have matching indices)
+            family_index = abs(family_heirarchy.progenitor.index)
+            self.indices[family_index] = family_heirarchy
+            # add heirarchy objects and indices to all features
+            for relative in family_list:
+                relative.progenitor = progenitor
+                relative.family = family_index
 
     def rename_contigs(self,rename_contigs=True):
         rename_contigs = rename_contigs if type(rename_contigs) == str else self.name
@@ -478,22 +454,32 @@ class GFF:
         
         # TO DO: It needs to be tested whether the code below is still needed with GFF_contig and GFF_features sharing data from the host
 
-        #     if type(contig_ID) == str:
-        #         new_contig_name = current_contig.name
-        #         new_names[contig_ID] = new_contig_name
-        #     else:
-        #         new_contig_name = contig_ID
-        #     # creating a replacement dictionary within this loop preserves the order
-        #     new_contigs[new_contig_name] = current_contig
-        # self.contigs = new_contigs
-
-    def update_feature_heirarchies(self): # Is this still necessary with families linked to features via GFF object itself
+        def update_feature_stats(self):
+            for feature_ID,feature in self.features.items():
+                # If the feature 'Parent' stat had been renamed (i.e. by PIRATE), update/restore this first
+                # if feature.Parent in self.renamed_parents:
+                #     feature.Parent = self.renamed_parents.get(feature.Parent)
+                # Then, create a dictionary of non-existing features to add
+                more_info_to_add = {'index': feature.index,
+                                    'family': feature.family.progenitor.ID}
+                # Include the ID stat for any entries that were missing one
+                if feature_ID == feature.coords:
+                    more_info_to_add[ID_stat] = feature.coords
+                # If contig fasta sequences were provided, add sequence stats
+                if len(self.contig_sequence) > 0:
+                    feature_sequence = ''.join(feature.sequence(feature.contig))
+                    more_info_to_add['sequence_length'] = len(feature_sequence)
+                    more_info_to_add['contig_sequence_length'] = feature.contig.length
+                    more_info_to_add['contig_boundary_distance'] = min(min(feature.start,feature.stop),feature.contig.length-max(feature.start,feature.stop))
+                    more_info_to_add['GC'] = 100*len(feature_sequence.replace('T','').replace('A',''))/len(feature_sequence)
+                # Finally, update the feature stats from the dictionary
+                self.features[feature_ID].update(more_info_to_add)
+ 
+    def update_feature_heirarchies(self):
         for progenitor_ID,existing_heirarchy in self.families.items():
             family_list = existing_heirarchy.feature_family
             updated_heirarchy = GFF_feature_heirarchy(family_list,self)
             self.families[progenitor_ID] = updated_heirarchy
-            for feature in family_list:
-                feature.family = updated_heirarchy
 
     def feature(self,feature_lookup,as_family=False,feature_type=None,default_value=None):
         if feature_lookup in self.features:
