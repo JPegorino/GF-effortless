@@ -80,9 +80,9 @@ class GFF_feature:
             except:
                 raise ValueError(f'Could not determine or generate {ID_stat} stat or alternative for {self.seq_type} feature at loci {self.coords}.')
         if self.strand == '-': 
-            self.index = -1 * (self.contig_number * 1000000000000 + self.stop)
+            self.index = -1 * (self.contig.number * 1000000000000 + self.stop)
         else:
-            self.index = self.contig_number * 1000000000000 + self.start
+            self.index = self.contig.number * 1000000000000 + self.start
         self.Parent = self.feature_info.get('Parent') if 'Parent' in self.feature_info else self.ID
         self.family = self.Parent
     
@@ -193,8 +193,9 @@ class GFF_feature:
 
 ### GFF feature heirarchy class
 class GFF_feature_heirarchy:
-    def __init__(self, feature_family, GFF_file, relationship):
+    def __init__(self, feature_family, GFF_file, relationship=''):
         self.gff = GFF_file
+        self.relationship = relationship
         self.feature_family = [self.gff.features.get(feature) for feature in feature_family]
         self.progenitor = self.feature_family[0]
         self.count = len(self.feature_family)
@@ -207,9 +208,9 @@ class GFF_feature_heirarchy:
         self.unique_features = {}
         # create featute type tally - whilst iterating, add start and end values to lists at the same time
         feature_coordinates = []
-        if realtionship:
-            self.feature_tally = relationship
-            self.unique_features = dict(zip(list(relationship.keys),self.feature_family))
+        if self.relationship != '':
+            self.feature_tally = self.relationship
+            self.unique_features = dict(zip(list(self.relationship.keys),self.feature_family))
         else:
             for feature in self.feature_family:
                 feature_coordinates.append(feature.start)
@@ -331,7 +332,7 @@ class GFF:
                             continue
                     self.features[current_feature.ID] = current_feature
                     # add index data for feature to indices dictionary
-                    partial_id = current_feature.contig_number * 1000000000000 # contig portion of identifier
+                    partial_id = current_feature.contig.number * 1000000000000 # contig portion of identifier
                     self.new_index = current_feature.start + partial_id
                     for i in range(current_feature.start-1, current_feature.stop):
                         full_id = partial_id + i
@@ -425,7 +426,7 @@ class GFF:
 
     def index(self):
         for feature_ID,feature in self.features.items():
-            partial_id = feature.contig_number * 1000000000000 # contig portion of identifier
+            partial_id = feature.contig.number * 1000000000000 # contig portion of identifier
             for i in range(feature.start-1, feature.stop):
                 full_id = partial_id + i
                 self.indices[full_id].add(feature.ID)
@@ -433,15 +434,16 @@ class GFF:
     def determine_feature_families(self):
         self.index()
         for progenitor,family_list in self.families.items():
-            family_heirarchy = GFF_feature_heirarchy(family_list) # method
+            family_heirarchy = GFF_feature_heirarchy(family_list,self) # method
             self.families[progenitor] = family_heirarchy
             # determine feature indices for progenitors (features in the same family should have matching indices)
             family_index = abs(family_heirarchy.progenitor.index)
             self.indices[family_index] = family_heirarchy
             # add heirarchy objects and indices to all features
-            for relative in family_list:
+            for relative in family_heirarchy.feature_family:
+                relative.add_family()
                 relative.progenitor = progenitor
-                relative.family = family_index
+                relative.family_index = family_index
 
     def rename_contigs(self,rename_contigs=True):
         rename_contigs = rename_contigs if type(rename_contigs) == str else self.name
